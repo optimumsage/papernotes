@@ -24,6 +24,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter pub get
@@ -44,6 +48,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter pub get
@@ -105,6 +113,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter config --enable-macos-desktop
@@ -134,6 +146,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter config --enable-windows-desktop
@@ -170,6 +186,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter config --enable-linux-desktop

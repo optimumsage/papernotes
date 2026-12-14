@@ -21,6 +21,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           # Caches the SDK and the pub cache; the pub cache is keyed on the
           # lockfile so a dependency change gets a fresh cache.
@@ -76,6 +80,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           # Caches the SDK and the pub cache; the pub cache is keyed on the
           # lockfile so a dependency change gets a fresh cache.
@@ -103,6 +111,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           # Caches the SDK and the pub cache; the pub cache is keyed on the
           # lockfile so a dependency change gets a fresh cache.
@@ -136,6 +148,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the SDK the app is developed + tested with locally. Newer
+          # stables broke the build (Gradle >= 9.3.1 required; tray_manager
+          # deprecation became -Werror on Linux). Bump deliberately.
+          flutter-version: 3.44.2
           cache: true
           # Caches the SDK and the pub cache; the pub cache is keyed on the
           # lockfile so a dependency change gets a fresh cache.
