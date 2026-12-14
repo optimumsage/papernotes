@@ -17,10 +17,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+          # Caches the SDK and the pub cache; the pub cache is keyed on the
+          # lockfile so a dependency change gets a fresh cache.
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter pub get
       - name: Configure release signing
         env:
@@ -36,16 +40,33 @@ jobs:
           keyPassword=$KEY_PASS
           keyAlias=$KEY_ALIAS
           EOF
-      - name: Build APK
-        run: flutter build apk --release
-      - name: Rename artifact
+      # Universal (fat) APK first, copied out before the per-ABI builds
+      # overwrite app-release.apk (Gradle reuses most work).
+      - name: Build universal APK
+        run: |
+          flutter build apk --release
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/papernotes-${VER}-android.apk"
+      # One APK per ABI via --target-platform (NOT --split-per-abi, which
+      # rewrites versionCode to abi*1000+N and would make a later universal
+      # APK an uninstallable "downgrade"). -P pnAbi drops other ABIs' plugin
+      # .so files (see android/app/build.gradle.kts).
+      - name: Build per-ABI APKs
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          cp build/app/outputs/flutter-apk/app-release.apk "papernotes-${VER}-android.apk"
+          for pair in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do
+            platform="${pair%%:*}"; abi="${pair##*:}"
+            flutter build apk --release --target-platform "$platform" -P "pnAbi=$abi"
+            cp build/app/outputs/flutter-apk/app-release.apk \
+              "dist/papernotes-${VER}-android_${abi}.apk"
+          done
+          ls -l dist
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: papernotes-*-android.apk
+          path: dist/papernotes-*.apk
+          if-no-files-found: error
 
   build-macos:
     name: macOS
@@ -56,6 +77,9 @@ jobs:
         with:
           channel: stable
           cache: true
+          # Caches the SDK and the pub cache; the pub cache is keyed on the
+          # lockfile so a dependency change gets a fresh cache.
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter config --enable-macos-desktop
       - run: flutter pub get
       - name: Build macOS
@@ -80,6 +104,9 @@ jobs:
         with:
           channel: stable
           cache: true
+          # Caches the SDK and the pub cache; the pub cache is keyed on the
+          # lockfile so a dependency change gets a fresh cache.
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
       - name: Build Windows
@@ -110,6 +137,9 @@ jobs:
         with:
           channel: stable
           cache: true
+          # Caches the SDK and the pub cache; the pub cache is keyed on the
+          # lockfile so a dependency change gets a fresh cache.
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
       - run: flutter config --enable-linux-desktop
       # The linux/ runner folder isn't committed (it can't be scaffolded on
       # macOS, the dev machine), so generate it here before building.
@@ -137,10 +167,30 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Generate SHA256SUMS.txt
+        run: |
+          find artifacts -type f -exec mv -t . {} +
+          sha256sum papernotes-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      # Already-installed older builds take the FIRST asset ending in .apk, so
+      # the universal APK must be uploaded before the per-ABI splits. The
+      # release action uploads its `files` concurrently, so the splits go up
+      # in a separate, later step to guarantee the order. (The names also
+      # sort universal-first: '.' (0x2E) < '_' (0x5F).)
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           draft: false
           prerelease: false
           generate_release_notes: true
-          files: artifacts/**/*
+          files: |
+            papernotes-*-android.apk
+            papernotes-*-macos.zip
+            papernotes-*-windows.zip
+            papernotes-*-linux.tar.gz
+      - name: Upload per-ABI APKs and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            papernotes-*-android_*.apk SHA256SUMS.txt

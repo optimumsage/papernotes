@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -133,17 +134,17 @@ class UpdateService {
   }
 
   Map<String, dynamic>? _assetForPlatform(List<Map<String, dynamic>> assets) {
-    bool match(String name, String token, String ext) =>
-        name.toLowerCase().contains(token) && name.toLowerCase().endsWith(ext);
-
-    for (final a in assets) {
-      final name = (a['name'] as String? ?? '').toLowerCase();
-      if (Platform.isAndroid && name.endsWith('.apk')) return a;
-      if (Platform.isMacOS && match(name, 'macos', '.zip')) return a;
-      if (Platform.isWindows && match(name, 'windows', '.zip')) return a;
-      if (Platform.isLinux && match(name, 'linux', '.tar.gz')) return a;
-    }
-    return null;
+    final platform = Platform.isAndroid
+        ? UpdatePlatform.android
+        : Platform.isMacOS
+            ? UpdatePlatform.macos
+            : Platform.isWindows
+                ? UpdatePlatform.windows
+                : Platform.isLinux
+                    ? UpdatePlatform.linux
+                    : null;
+    if (platform == null) return null;
+    return pickAsset(assets, platform: platform, abi: Abi.current());
   }
 
   /// Semantic-version "greater than" comparison of dotted numeric versions.
@@ -161,5 +162,60 @@ class UpdateService {
       if (x != y) return x > y;
     }
     return false;
+  }
+}
+
+/// Platforms the updater knows how to find a release asset for.
+enum UpdatePlatform { android, macos, windows, linux }
+
+/// The release-asset suffix of the per-ABI Android split APK for [abi]
+/// (e.g. `papernotes-1.2.3-android_arm64-v8a.apk`), or null when no split is
+/// published for that ABI.
+String? androidAbiSuffix(Abi abi) {
+  if (abi == Abi.androidArm64) return 'arm64-v8a';
+  if (abi == Abi.androidArm) return 'armeabi-v7a';
+  if (abi == Abi.androidX64) return 'x86_64';
+  return null;
+}
+
+/// Picks the release asset to download for [platform] from a GitHub release's
+/// `assets` list. Pure, so it can be unit-tested without a device.
+///
+/// Android preference order:
+///   1. the split APK matching the running [abi] (`-android_<abi>.apk`),
+///   2. the universal APK (`-android.apk`),
+///   3. any `.apk` (releases published before split APKs existed).
+/// Desktop platforms match on platform token + archive extension.
+Map<String, dynamic>? pickAsset(
+  List<Map<String, dynamic>> assets, {
+  required UpdatePlatform platform,
+  Abi? abi,
+}) {
+  String nameOf(Map<String, dynamic> a) =>
+      (a['name'] as String? ?? '').toLowerCase();
+  Map<String, dynamic>? firstWhere(bool Function(String name) test) {
+    for (final a in assets) {
+      if (test(nameOf(a))) return a;
+    }
+    return null;
+  }
+
+  bool match(String name, String token, String ext) =>
+      name.contains(token) && name.endsWith(ext);
+
+  switch (platform) {
+    case UpdatePlatform.android:
+      final suffix = abi == null ? null : androidAbiSuffix(abi);
+      return (suffix == null
+              ? null
+              : firstWhere((n) => n.endsWith('-android_$suffix.apk'))) ??
+          firstWhere((n) => n.endsWith('-android.apk')) ??
+          firstWhere((n) => n.endsWith('.apk'));
+    case UpdatePlatform.macos:
+      return firstWhere((n) => match(n, 'macos', '.zip'));
+    case UpdatePlatform.windows:
+      return firstWhere((n) => match(n, 'windows', '.zip'));
+    case UpdatePlatform.linux:
+      return firstWhere((n) => match(n, 'linux', '.tar.gz'));
   }
 }

@@ -3,6 +3,50 @@
 All notable changes to PaperNote are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-14
+
+Performance, UI polish and build optimization round. Full plan and rationale:
+`docs/IMPROVEMENT_PLAN.md`.
+
+### Performance
+- **Editing no longer re-decrypts every note.** The notes list used to decode
+  (and, with encryption on, decrypt) every note on each save. Unchanged notes
+  are now reused, so one edit costs one decode, and sync bookkeeping writes
+  don't redraw the list at all.
+- **Faster first sync**: Drive downloads run 6 at a time and are applied in
+  batches; emptying the trash and changing the encryption key write in a single
+  transaction.
+- Search waits until you pause typing (200 ms) and no longer re-scans every
+  note's text per keystroke; the default sort is skipped when the list is
+  already in order; long notes are clipped before card layout.
+- Startup overlaps independent I/O; fixed a small focus-node leak in checklists.
+
+### UI / UX
+- Inter is now bundled: no font flash on launch and the right font offline.
+- The in-app font size now scales *with* the system accessibility text size
+  instead of replacing it.
+- Sync problems are visible on the home screen (warning icon + Retry snackbar).
+- Desktop keyboard shortcuts: Ctrl/⌘+N new note, Ctrl/⌘+F or `/` search,
+  Esc close search / leave editor, Ctrl/⌘+S save, Ctrl/⌘+, settings.
+- Dialog text fields have visible borders again; the notes grid sizes its
+  columns from the space it actually has; the last card is no longer hidden
+  behind the add buttons; editor and settings keep a readable width on wide
+  windows.
+- Undo after Restore / Unarchive, haptic feedback on Android, predictive back,
+  better screen-reader labels and text contrast.
+
+### Build
+- Android releases now also ship per-architecture APKs (arm64 ≈ 30 MB vs.
+  ≈ 74 MB universal). The in-app updater downloads the one matching the device;
+  all APKs share one versionCode so switching between them is always allowed.
+- New CI workflow builds and tests Android, macOS, Windows and Linux on every
+  branch push / PR; Gradle and pub caches; release checksums (`SHA256SUMS.txt`).
+- Removed unused dependencies (`google_fonts`, `cupertino_icons`).
+
+### Fixed
+- Pressing Back / Esc twice quickly while a note was saving could pop the
+  screen underneath the editor.
+
 ## [0.12.1] - 2026-10-12
 
 ### Fixed

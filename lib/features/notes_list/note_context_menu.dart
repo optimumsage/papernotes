@@ -203,6 +203,11 @@ Future<void> _run(BuildContext context, WidgetRef ref, _NoteAction action,
       }
     case _NoteAction.unarchive:
       await repo.unarchive(note.id);
+      if (context.mounted) {
+        showAppSnackBar(context, 'Unarchived',
+            action: SnackBarAction(
+                label: 'Undo', onPressed: () => repo.archive(note.id)));
+      }
     case _NoteAction.trash:
       await repo.moveToTrash(note.id);
       if (context.mounted) {
@@ -212,6 +217,11 @@ Future<void> _run(BuildContext context, WidgetRef ref, _NoteAction action,
       }
     case _NoteAction.restore:
       await repo.restore(note.id);
+      if (context.mounted) {
+        showAppSnackBar(context, 'Restored',
+            action: SnackBarAction(
+                label: 'Undo', onPressed: () => repo.moveToTrash(note.id)));
+      }
     case _NoteAction.deleteForever:
       final confirm = ref.read(settingsControllerProvider).confirmDelete;
       var ok = true;

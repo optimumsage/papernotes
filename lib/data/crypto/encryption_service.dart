@@ -35,14 +35,32 @@ class EncryptionService {
   /// Magic prefix on an encrypted binary blob (attachments): "PNE1".
   static const List<int> _byteMagic = [0x50, 0x4E, 0x45, 0x31];
 
+  /// Cipher bound to the current [_key]. Rebuilt only when the key changes so
+  /// bulk row decryption doesn't re-allocate the AES/GCM engine per field.
+  Encrypter? _encrypter;
+
+  /// Bumped whenever the key changes (unlock / lock). Callers that memoize
+  /// decrypted values (the database row cache) compare it to know when their
+  /// cached plaintext is stale.
+  int _generation = 0;
+  int get generation => _generation;
+
   bool get isUnlocked => _key != null;
 
   /// Load the master key into memory so the encrypt/decrypt helpers work.
-  void unlock(String base64Key) => _key = keyFromString(base64Key);
+  void unlock(String base64Key) {
+    _key = keyFromString(base64Key);
+    _encrypter = Encrypter(AES(_key!, mode: AESMode.gcm));
+    _generation++;
+  }
 
   /// Drop the in-memory key (e.g. on disable). Data already written stays as
   /// it was until re-migrated.
-  void lock() => _key = null;
+  void lock() {
+    _key = null;
+    _encrypter = null;
+    _generation++;
+  }
 
   // ---- key helpers ----
 
@@ -96,22 +114,22 @@ class EncryptionService {
   String? maybeDecrypt(String? value) {
     if (value == null) return null;
     if (!value.startsWith(_sentinel)) return value; // plaintext passthrough
-    final key = _key;
-    if (key == null) return null; // locked — degrade to empty, never crash
-    return _tryDecrypt(key, value); // null on wrong-key/corrupt
+    final enc = _encrypter;
+    if (enc == null) return null; // locked — degrade to empty, never crash
+    return _decryptWith(enc, value); // null on wrong-key/corrupt
   }
 
   String encryptString(String plain) {
     final iv = IV.fromSecureRandom(12); // 96-bit GCM nonce
-    final enc = Encrypter(AES(_key!, mode: AESMode.gcm)).encrypt(plain, iv: iv);
+    final enc = _encrypter!.encrypt(plain, iv: iv);
     return '$_sentinel${iv.base64}:${enc.base64}';
   }
 
   String decryptString(String stored) {
     if (!stored.startsWith(_sentinel)) return stored; // plaintext passthrough
-    final key = _key;
-    if (key == null) return stored; // locked — can't decrypt, don't crash
-    final plain = _tryDecrypt(key, stored);
+    final enc = _encrypter;
+    if (enc == null) return stored; // locked — can't decrypt, don't crash
+    final plain = _decryptWith(enc, stored);
     return plain ?? stored;
   }
 
@@ -126,14 +144,17 @@ class EncryptionService {
     }
   }
 
-  static String? _tryDecrypt(Key key, String stored) {
+  static String? _tryDecrypt(Key key, String stored) =>
+      _decryptWith(Encrypter(AES(key, mode: AESMode.gcm)), stored);
+
+  static String? _decryptWith(Encrypter encrypter, String stored) {
     if (!stored.startsWith(_sentinel)) return null;
     try {
       final rest = stored.substring(_sentinel.length);
       final sep = rest.indexOf(':');
       final iv = IV.fromBase64(rest.substring(0, sep));
       final enc = Encrypted.fromBase64(rest.substring(sep + 1));
-      return Encrypter(AES(key, mode: AESMode.gcm)).decrypt(enc, iv: iv);
+      return encrypter.decrypt(enc, iv: iv);
     } catch (_) {
       return null;
     }
@@ -164,7 +185,7 @@ class EncryptionService {
   /// Encrypt raw attachment bytes: `magic ‖ nonce(12) ‖ ciphertext+tag`.
   List<int> encryptBytes(List<int> bytes) {
     final iv = IV.fromSecureRandom(12);
-    final enc = Encrypter(AES(_key!, mode: AESMode.gcm)).encryptBytes(bytes, iv: iv);
+    final enc = _encrypter!.encryptBytes(bytes, iv: iv);
     return <int>[..._byteMagic, ...iv.bytes, ...enc.bytes];
   }
 
@@ -179,7 +200,7 @@ class EncryptionService {
           data.sublist(_byteMagic.length, _byteMagic.length + 12)));
       final ct =
           Encrypted(Uint8List.fromList(data.sublist(_byteMagic.length + 12)));
-      return Encrypter(AES(_key!, mode: AESMode.gcm)).decryptBytes(ct, iv: iv);
+      return _encrypter!.decryptBytes(ct, iv: iv);
     } catch (_) {
       return bytes; // wrong key / corrupt — fail soft
     }

@@ -147,7 +147,10 @@ class NoteCard extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (note.hasAttachments) ...[
-          Icon(Icons.attach_file, size: 14, color: onBg.withValues(alpha: 0.5)),
+          Icon(Icons.attach_file,
+              size: 14,
+              color: onBg.withValues(alpha: 0.5),
+              semanticLabel: 'Has attachments'),
           if (note.hasReminder || note.pinned) const SizedBox(width: 4),
         ],
         if (note.hasReminder)
@@ -157,10 +160,16 @@ class NoteCard extends StatelessWidget {
                 : Icons.alarm,
             size: 14,
             color: onBg.withValues(alpha: 0.5),
+            semanticLabel: note.reminderType == ReminderType.pinned
+                ? 'Pinned to notifications'
+                : 'Reminder set',
           ),
         if (note.pinned) ...[
           if (note.hasReminder) const SizedBox(width: 4),
-          Icon(Icons.push_pin, size: 14, color: onBg.withValues(alpha: 0.5)),
+          Icon(Icons.push_pin,
+              size: 14,
+              color: onBg.withValues(alpha: 0.5),
+              semanticLabel: 'Pinned'),
         ],
       ],
     );
@@ -227,7 +236,7 @@ class NoteCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      item.text.isEmpty ? ' ' : item.text,
+                      item.text.isEmpty ? ' ' : _clip(item.text, 200),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium?.copyWith(
@@ -251,7 +260,9 @@ class NoteCard extends StatelessWidget {
       );
     }
 
-    final body = plainTextOfNote(note).trim();
+    // Bound the preview string: only maxPreviewLines lines are ever shown, so
+    // laying out a huge body just to ellipsize it is wasted work.
+    final body = _clip(plainTextOfNote(note).trim(), maxPreviewLines * 120);
     if (body.isEmpty && !note.hasTitle) {
       return Text('Empty note',
           style: theme.textTheme.bodyMedium
@@ -265,5 +276,15 @@ class NoteCard extends StatelessWidget {
       style: theme.textTheme.bodyMedium
           ?.copyWith(color: onBg.withValues(alpha: 0.9), height: 1.35),
     );
+  }
+
+  /// Truncates [text] to at most [max] characters (UTF-16 safe at the cut).
+  static String _clip(String text, int max) {
+    if (text.length <= max) return text;
+    var end = max;
+    // Don't split a surrogate pair.
+    final unit = text.codeUnitAt(end - 1);
+    if (unit >= 0xD800 && unit <= 0xDBFF) end--;
+    return text.substring(0, end);
   }
 }

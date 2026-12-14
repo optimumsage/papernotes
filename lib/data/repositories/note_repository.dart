@@ -97,22 +97,44 @@ class NoteRepository {
   /// but it is invisible to every query (they all filter `deleted`), so it costs
   /// only the storage.
   Future<void> deletePermanently(String id) async {
+    if (!await _tombstone(id)) return;
+    _cleanupAttachments(id);
+    onChanged?.call();
+  }
+
+  /// Turn [id] into a permanent-delete tombstone. DB work only — no attachment
+  /// cleanup or [onChanged], so it is safe inside a transaction (side effects
+  /// run once, after commit). Returns false when the note doesn't exist.
+  Future<bool> _tombstone(String id) async {
     final note = await _db.getNote(id);
-    if (note == null) return;
+    if (note == null) return false;
     final now = _now;
     await _db.upsertNote(
       note.copyWith(deleted: true, deletedAt: now, updatedAt: now),
       dirty: true,
     );
-    _cleanupAttachments(id);
+    return true;
+  }
+
+  /// Tombstone [ids] in one transaction (the notes streams re-query once, not
+  /// once per note), then clean up attachment files and signal a sync — only
+  /// after the commit, so a rollback can't leave notes without their files.
+  Future<void> _deleteManyPermanently(Iterable<String> ids) async {
+    final deleted = <String>[];
+    await _db.transaction(() async {
+      for (final id in ids) {
+        if (await _tombstone(id)) deleted.add(id);
+      }
+    });
+    if (deleted.isEmpty) return;
+    deleted.forEach(_cleanupAttachments);
     onChanged?.call();
   }
 
   /// Permanently delete every note currently in Trash.
   Future<void> emptyTrash() async {
-    for (final note in await _db.trashedNotes()) {
-      await deletePermanently(note.id);
-    }
+    final trashed = await _db.trashedNotes();
+    await _deleteManyPermanently(trashed.map((n) => n.id));
   }
 
   /// Auto-empty: permanently delete trashed notes older than [retentionDays].
@@ -120,10 +142,11 @@ class NoteRepository {
   Future<void> autoEmptyTrash(int retentionDays) async {
     if (retentionDays <= 0) return;
     final cutoff = _now - retentionDays * Duration.millisecondsPerDay;
-    for (final note in await _db.trashedNotes()) {
-      final since = note.trashedAt ?? note.updatedAt;
-      if (since < cutoff) await deletePermanently(note.id);
-    }
+    final expired = (await _db.trashedNotes())
+        .where((n) => (n.trashedAt ?? n.updatedAt) < cutoff)
+        .map((n) => n.id)
+        .toList();
+    await _deleteManyPermanently(expired);
   }
 
   /// Permanently remove a draft that was never meaningfully filled in.
@@ -198,9 +221,17 @@ class NoteRepository {
 List<Note> searchNotes(List<Note> notes, String query) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return notes;
-  return notes.where((n) {
-    if ((n.title ?? '').toLowerCase().contains(q)) return true;
-    if (plainTextOfNote(n).toLowerCase().contains(q)) return true;
-    return n.items.any((i) => i.text.toLowerCase().contains(q));
-  }).toList();
+  return notes.where((n) => _haystackOf(n).contains(q)).toList();
 }
+
+/// Lowercased searchable text per [Note] *instance*. Notes are immutable and
+/// the database memoizes unchanged rows to the same instance, so this is
+/// computed once per edit instead of re-lowercasing every note per keystroke.
+/// Fields are joined with U+0000 so a query can't match across two fields.
+final Expando<String> _haystacks = Expando<String>('noteSearchText');
+
+String _haystackOf(Note n) => _haystacks[n] ??= [
+      n.title ?? '',
+      plainTextOfNote(n),
+      for (final i in n.items) i.text,
+    ].join('\u0000').toLowerCase();

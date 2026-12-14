@@ -4,7 +4,11 @@ import '../../core/note_colors.dart';
 
 /// Horizontal swatch row shown in a bottom sheet for picking a note color.
 class ColorPickerSheet extends StatelessWidget {
-  const ColorPickerSheet({super.key, required this.selected, required this.onPick});
+  const ColorPickerSheet({
+    super.key,
+    required this.selected,
+    required this.onPick,
+  });
 
   final int selected;
   final ValueChanged<int> onPick;
@@ -41,37 +45,61 @@ class ColorPickerSheet extends StatelessWidget {
                 itemBuilder: (context, index) {
                   final color = NoteColors.background(index, brightness);
                   final isSelected = index == selected;
-                  return GestureDetector(
-                    onTap: () {
-                      onPick(index);
-                      Navigator.of(context).pop();
-                    },
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isSelected
-                              ? Theme.of(context).colorScheme.primary
-                              : Theme.of(context).colorScheme.outlineVariant,
-                          width: isSelected ? 3 : 1,
+                  final name = NoteColors.nameOf(index);
+                  void pick() {
+                    onPick(index);
+                    Navigator.of(context).pop();
+                  }
+
+                  return Tooltip(
+                    message: name,
+                    excludeFromSemantics: true,
+                    child: Semantics(
+                      button: true,
+                      selected: isSelected,
+                      label: '$name color',
+                      onTap: pick,
+                      excludeSemantics: true,
+                      child: GestureDetector(
+                        onTap: pick,
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isSelected
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(
+                                      context,
+                                    ).colorScheme.outlineVariant,
+                              width: isSelected ? 3 : 1,
+                            ),
+                          ),
+                          child: isSelected
+                              ? Icon(
+                                  Icons.check,
+                                  size: 20,
+                                  color:
+                                      ThemeData.estimateBrightnessForColor(
+                                            color,
+                                          ) ==
+                                          Brightness.dark
+                                      ? Colors.white
+                                      : Colors.black87,
+                                )
+                              : (index == 0
+                                    ? Icon(
+                                        Icons.format_color_reset_outlined,
+                                        size: 18,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.outline,
+                                      )
+                                    : null),
                         ),
                       ),
-                      child: isSelected
-                          ? Icon(Icons.check,
-                              size: 20,
-                              color: ThemeData.estimateBrightnessForColor(
-                                          color) ==
-                                      Brightness.dark
-                                  ? Colors.white
-                                  : Colors.black87)
-                          : (index == 0
-                              ? Icon(Icons.format_color_reset_outlined,
-                                  size: 18,
-                                  color: Theme.of(context).colorScheme.outline)
-                              : null),
                     ),
                   );
                 },

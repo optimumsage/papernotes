@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import '../../core/constants.dart';
 import '../attachments/attachment_store.dart';
@@ -230,50 +231,78 @@ class SyncEngine {
     return !localDirty;
   }
 
+  /// Max concurrent Drive downloads during a pull. Small enough to stay well
+  /// inside Drive's per-user rate limits, large enough to hide per-request
+  /// latency on a first sync of many notes.
+  static const _pullConcurrency = 6;
+
   /// Download remote files that are new, newer, or tombstoned.
+  ///
+  /// Payloads are fetched [_pullConcurrency] at a time, then each group is
+  /// applied inside one short DB transaction (no network inside it) so the UI's
+  /// watch queries re-run once per group rather than once per note.
   Future<int> _pull(List<RemoteFile> remote, Map<String, NoteRow> localById) async {
+    // Skip files unchanged since we last saw them.
+    final changed = [
+      for (final file in remote)
+        if (!(localById[file.noteId]?.remoteModifiedTime != null &&
+            localById[file.noteId]!.remoteModifiedTime == file.modifiedTime))
+          file,
+    ];
+
     var pulled = 0;
-    for (final file in remote) {
-      final local = localById[file.noteId];
+    for (var start = 0; start < changed.length; start += _pullConcurrency) {
+      final group = changed.sublist(
+          start, min(start + _pullConcurrency, changed.length));
+      final remoteNotes = await Future.wait([
+        for (final file in group)
+          _client
+              .download(file.id)
+              .then((json) => Note.fromJson(_crypto.unwrapPayload(json))),
+      ]);
 
-      // Skip files unchanged since we last saw them.
-      if (local != null &&
-          local.remoteModifiedTime != null &&
-          local.remoteModifiedTime == file.modifiedTime) {
-        continue;
-      }
+      final applied = <Note>[];
+      await _db.transaction(() async {
+        for (var i = 0; i < group.length; i++) {
+          final file = group[i];
+          final remoteNote = remoteNotes[i];
+          final local = localById[file.noteId];
+          if (local == null ||
+              _remoteWins(
+                remoteDeleted: remoteNote.deleted,
+                remoteUpdatedAt: remoteNote.updatedAt,
+                localDeleted: local.deleted,
+                localUpdatedAt: local.updatedAt,
+                localDirty: local.dirty,
+              )) {
+            await _db.applyRemote(
+              remoteNote,
+              driveFileId: file.id,
+              remoteModifiedTime: file.modifiedTime,
+            );
+            applied.add(remoteNote);
+          } else {
+            // Local wins. Record this file's modifiedTime so we stop
+            // re-downloading it every cycle, and force `dirty` so `_push`
+            // (which re-reads dirty rows after the pull) overwrites the remote
+            // with our copy. The two must happen together: advancing
+            // remoteModifiedTime without pushing would silently swallow the
+            // remote change. This pair is what makes a diverged device converge
+            // in one cycle instead of thrashing forever.
+            await _db.setSyncMeta(
+              local.id,
+              driveFileId: file.id,
+              remoteModifiedTime: file.modifiedTime,
+              dirty: true,
+            );
+          }
+        }
+      });
 
-      final remoteNote =
-          Note.fromJson(_crypto.unwrapPayload(await _client.download(file.id)));
-
-      if (local == null ||
-          _remoteWins(
-            remoteDeleted: remoteNote.deleted,
-            remoteUpdatedAt: remoteNote.updatedAt,
-            localDeleted: local.deleted,
-            localUpdatedAt: local.updatedAt,
-            localDirty: local.dirty,
-          )) {
-        await _db.applyRemote(
-          remoteNote,
-          driveFileId: file.id,
-          remoteModifiedTime: file.modifiedTime,
-        );
-        await _downloadAttachments(remoteNote);
+      // Attachment binaries are network work — kept outside the transaction.
+      for (final note in applied) {
+        await _downloadAttachments(note);
         pulled++;
-      } else {
-        // Local wins. Record this file's modifiedTime so we stop re-downloading
-        // it every cycle, and force `dirty` so `_push` (which re-reads dirty
-        // rows after the pull) overwrites the remote with our copy. The two must
-        // happen together: advancing remoteModifiedTime without pushing would
-        // silently swallow the remote change. This pair is what makes a diverged
-        // device converge in one cycle instead of thrashing forever.
-        await _db.setSyncMeta(
-          local.id,
-          driveFileId: file.id,
-          remoteModifiedTime: file.modifiedTime,
-          dirty: true,
-        );
       }
     }
     return pulled;

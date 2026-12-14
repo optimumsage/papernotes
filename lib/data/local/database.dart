@@ -130,8 +130,62 @@ class AppDatabase extends _$AppDatabase {
         (t) => OrderingTerm(expression: t.pinned, mode: OrderingMode.desc),
         (t) => OrderingTerm(expression: t.updatedAt, mode: OrderingMode.desc),
       ]);
-    return query.watch().map((rows) => rows.map(_toModel).toList());
+    // Per-stream memo: a row whose content columns (and the crypto
+    // generation) are unchanged reuses its previously decoded Note, so a write
+    // to one note costs one decrypt/decode instead of one per row. Entries for
+    // rows that left the result are dropped on each emission.
+    var memo = <String, _MemoNote>{};
+    List<Note> mapRows(List<NoteRow> rows) {
+      final gen = _crypto.generation;
+      final next = <String, _MemoNote>{};
+      final out = List<Note>.generate(rows.length, (i) {
+        final row = rows[i];
+        final hit = memo[row.id];
+        final note = (hit != null && hit.gen == gen && _sameContent(hit.row, row))
+            ? hit.note
+            : _toModel(row);
+        next[row.id] = _MemoNote(row, note, gen);
+        return note;
+      });
+      memo = next;
+      return out;
+    }
+
+    // Sync-bookkeeping writes (driveFileId / remoteModifiedTime / dirty) re-run
+    // the query but change nothing the UI shows: every element is then the very
+    // same memoized instance, so `distinct` swallows the emission.
+    return query.watch().map(mapRows).distinct(_sameInstances);
   }
+
+  static bool _sameInstances(List<Note> a, List<Note> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  /// True when two rows of the same note map to the same [Note] — i.e. every
+  /// column [_toModel] reads is equal. Sync-only columns are deliberately
+  /// ignored. Stored (possibly encrypted) strings are compared as-is: equal
+  /// ciphertext under the same crypto generation decrypts to equal plaintext.
+  static bool _sameContent(NoteRow a, NoteRow b) =>
+      a.updatedAt == b.updatedAt &&
+      a.type == b.type &&
+      a.title == b.title &&
+      a.body == b.body &&
+      a.items == b.items &&
+      a.color == b.color &&
+      a.pinned == b.pinned &&
+      a.folderId == b.folderId &&
+      a.status == b.status &&
+      a.trashedAt == b.trashedAt &&
+      a.createdAt == b.createdAt &&
+      a.deleted == b.deleted &&
+      a.deletedAt == b.deletedAt &&
+      a.reminderType == b.reminderType &&
+      a.reminderAt == b.reminderAt &&
+      a.attachments == b.attachments;
 
   Stream<List<Note>> watchActive() => _watchByStatus(NoteStatus.active);
   Stream<List<Note>> watchArchived() => _watchByStatus(NoteStatus.archived);
@@ -340,12 +394,14 @@ class AppDatabase extends _$AppDatabase {
     final notes = (await allRawRows()).map(_toModel).toList();
     final folders = (await allRawFolderRows()).map(_toFolderModel).toList();
     await applyNewState();
-    for (final note in notes) {
-      await upsertNote(note, dirty: true);
-    }
-    for (final folder in folders) {
-      await upsertFolder(folder, dirty: true);
-    }
+    await transaction(() async {
+      for (final note in notes) {
+        await upsertNote(note, dirty: true);
+      }
+      for (final folder in folders) {
+        await upsertFolder(folder, dirty: true);
+      }
+    });
   }
 
   Future<void> hardDeleteFolder(String id) {
@@ -488,6 +544,14 @@ class AppDatabase extends _$AppDatabase {
       dirty: Value(dirty),
     );
   }
+}
+
+/// A decoded note memoized against the row (and crypto generation) it came from.
+class _MemoNote {
+  _MemoNote(this.row, this.note, this.gen);
+  final NoteRow row;
+  final Note note;
+  final int gen;
 }
 
 /// Opens the database file in the platform's documents directory. On desktop

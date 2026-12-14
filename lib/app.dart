@@ -152,10 +152,12 @@ class _PaperNotesAppState extends ConsumerState<PaperNotesApp>
       localizationsDelegates: const [FleatherLocalizations.delegate],
       routerConfig: appRouter,
       builder: (context, child) {
-        // Apply the user's font-size preference app-wide.
+        // Apply the user's font-size preference app-wide, on top of (not
+        // instead of) the OS accessibility text scale.
         final mq = MediaQuery.of(context);
         return MediaQuery(
-          data: mq.copyWith(textScaler: TextScaler.linear(fontScale)),
+          data: mq.copyWith(
+              textScaler: combineTextScaler(mq.textScaler, fontScale)),
           child: appLocked
               ? const AppLockScreen()
               : needsUnlock
@@ -165,4 +167,41 @@ class _PaperNotesAppState extends ConsumerState<PaperNotesApp>
       },
     );
   }
+}
+
+/// Upper bound for the combined OS × in-app text scale, so stacking a large
+/// accessibility size with the largest in-app size can't break layouts.
+const double kMaxTextScale = 2.5;
+
+/// Multiplies the OS accessibility [os] scaler by the in-app [appScale] font
+/// setting, clamped to [maxScale]. Preserves the OS scaler's (possibly
+/// nonlinear, Android 14+) curve rather than flattening it to a factor.
+TextScaler combineTextScaler(TextScaler os, double appScale,
+    {double maxScale = kMaxTextScale}) {
+  final combined =
+      appScale == 1.0 ? os : _ProductTextScaler(os, appScale);
+  return combined.clamp(maxScaleFactor: maxScale);
+}
+
+class _ProductTextScaler extends TextScaler {
+  const _ProductTextScaler(this.base, this.factor);
+
+  final TextScaler base;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => base.scale(fontSize) * factor;
+
+  @override
+  // Required override of a deprecated API; approximate with a body-size probe.
+  double get textScaleFactor => scale(14) / 14;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ProductTextScaler &&
+      other.base == base &&
+      other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(base, factor);
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +17,11 @@ import 'note_context_menu.dart';
 /// Which collection is being shown — drives the context-menu actions and the
 /// tap behavior of each card.
 enum NotesViewMode { active, archive, trash }
+
+/// Bottom space reserved under the last card on the Notes screen so the
+/// stacked create FABs (small checklist FAB + extended note FAB + margins)
+/// never cover it.
+const double kFabStackClearance = 16 + 56 + 12 + 40 + 24;
 
 /// Shared notes renderer used by the Notes, Archive, and Trash screens. Lays
 /// out cards as a masonry grid or a single-column list per the user's
@@ -71,8 +77,10 @@ class NotesView extends ConsumerWidget {
     final card = GestureDetector(
       onSecondaryTapDown: (d) =>
           showNoteMenu(context, ref, d.globalPosition, note, mode),
-      onLongPressStart: (d) =>
-          showNoteMenu(context, ref, d.globalPosition, note, mode),
+      onLongPressStart: (d) {
+        HapticFeedback.mediumImpact();
+        showNoteMenu(context, ref, d.globalPosition, note, mode);
+      },
       child: Hero(
         tag: 'note-${note.id}',
         child: Material(
@@ -146,6 +154,7 @@ class NotesView extends ConsumerWidget {
       confirmDismiss: (dir) async {
         final action =
             dir == DismissDirection.startToEnd ? rightSwipe : leftSwipe;
+        HapticFeedback.selectionClick();
         await runSwipeAction(context, ref, action, note);
         return false;
       },
@@ -191,31 +200,45 @@ class NotesView extends ConsumerWidget {
     final folderNames = ref.watch(folderNamesProvider);
     final selectedFolderId = ref.watch(selectedFolderProvider);
 
-    if (viewStyle == ViewStyle.list) {
-      return ListView.separated(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
-        itemCount: notes.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (context, i) => _wrap(
-            context, ref, notes[i], previewLines, leftSwipe, rightSwipe,
-            uniform: true,
-            folderName:
-                _folderLabel(notes[i], folderNames, selectedFolderId)),
+    // Keep the last card clear of the stacked create FABs (Notes screen
+    // only) and the system navigation inset.
+    final bottomPad = (mode == NotesViewMode.active ? kFabStackClearance : 24) +
+        MediaQuery.viewPaddingOf(context).bottom;
+    final padding = EdgeInsets.fromLTRB(12, 4, 12, bottomPad);
+
+    Widget item(BuildContext context, int i, {required bool uniform}) {
+      final note = notes[i];
+      return KeyedSubtree(
+        key: ValueKey(note.id),
+        child: _wrap(context, ref, note, previewLines, leftSwipe, rightSwipe,
+            uniform: uniform,
+            folderName: _folderLabel(note, folderNames, selectedFolderId)),
       );
     }
 
-    final width = MediaQuery.sizeOf(context).width;
-    final columns = (width / 260).floor().clamp(2, 6);
-    return MasonryGridView.count(
-      crossAxisCount: columns,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
-      itemCount: notes.length,
-      itemBuilder: (context, i) => _wrap(
-          context, ref, notes[i], previewLines, leftSwipe, rightSwipe,
-          uniform: false,
-          folderName: _folderLabel(notes[i], folderNames, selectedFolderId)),
+    if (viewStyle == ViewStyle.list) {
+      return ListView.separated(
+        padding: padding,
+        itemCount: notes.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (context, i) => item(context, i, uniform: true),
+      );
+    }
+
+    // Columns follow the space actually given to the grid (excludes the
+    // desktop side panel), not the whole window.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = (constraints.maxWidth / 260).floor().clamp(2, 6);
+        return MasonryGridView.count(
+          crossAxisCount: columns,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          padding: padding,
+          itemCount: notes.length,
+          itemBuilder: (context, i) => item(context, i, uniform: false),
+        );
+      },
     );
   }
 }

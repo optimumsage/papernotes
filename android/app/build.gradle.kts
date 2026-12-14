@@ -35,6 +35,24 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+    }
+
+    // Per-ABI release APKs. CI builds one APK per ABI with
+    // `flutter build apk --target-platform <p> -P pnAbi=<abi>`; plugin .so files
+    // for the other ABIs are excluded too, so the APK can't install on a device
+    // it can't run on. (The Flutter plugin resets ndk.abiFilters, so packaging
+    // excludes are used instead.) Unlike `--split-per-abi`, this keeps the normal
+    // versionCode on every APK, so universal <-> per-ABI updates are never a
+    // "downgrade" that Android refuses.
+    (project.findProperty("pnAbi") as String?)?.let { abi ->
+        packaging {
+            jniLibs {
+                listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                    .filter { it != abi }
+                    .forEach { excludes += "lib/$it/**" }
+            }
+        }
     }
 
     signingConfigs {

@@ -45,7 +45,10 @@ Future<void> main() async {
     unawaitedShow(windowOptions);
   }
 
-  // Bootstrap the singletons the provider graph depends on.
+  // Bootstrap the singletons the provider graph depends on. The attachment
+  // store doesn't depend on settings, so its directory setup overlaps with the
+  // prefs/secure-store reads below instead of running after them.
+  final attachmentStoreFuture = AttachmentStore.open();
   final prefs = await SharedPreferences.getInstance();
   final settingsService = SettingsService(prefs);
   final initialSettings = await settingsService.load();
@@ -69,7 +72,7 @@ Future<void> main() async {
   }
 
   final database = AppDatabase(crypto: encryption);
-  final attachmentStore = await AttachmentStore.open();
+  final attachmentStore = await attachmentStoreFuture;
 
   // Desktop: if launch-at-login is on, re-apply it so the autostart entry
   // points at the current executable after an update and self-heals if it was

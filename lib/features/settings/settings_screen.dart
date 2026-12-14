@@ -365,14 +365,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final sync = ref.watch(syncControllerProvider);
     final ctrl = ref.read(settingsControllerProvider.notifier);
     final theme = Theme.of(context);
+    const maxContentWidth = 760.0;
+    final width = MediaQuery.sizeOf(context).width;
+    final hPad =
+        width > maxContentWidth + 32 ? (width - maxContentWidth) / 2 : 16.0;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         // Add the system nav-bar inset to the bottom so the last item clears
         // it on Android's edge-to-edge display (otherwise it sits under the bar).
+        // On wide windows the side padding grows so the list centres at a
+        // readable width (as padding, so the margins still scroll the list).
         padding: EdgeInsets.fromLTRB(
-            16, 8, 16, 8 + MediaQuery.viewPaddingOf(context).bottom),
+            hPad, 8, hPad, 8 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           // ---- Appearance ----
           _sectionLabel(context, 'Appearance'),
@@ -513,7 +519,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ? 'Signed in. Notes sync across your devices via your private Drive app folder.'
                         : 'Paste your Google OAuth client ID and secret, then sign in. With sync off, notes stay only on this device.',
                     style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: theme.colorScheme.outline),
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 16),
                   TextField(
@@ -829,7 +835,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _syncStatusLine(BuildContext context, settings, SyncStatus sync) {
     final theme = Theme.of(context);
     String text;
-    Color color = theme.colorScheme.outline;
+    Color color = theme.colorScheme.onSurfaceVariant;
     switch (sync.phase) {
       case SyncPhase.running:
         text = sync.message ?? 'Syncing…';

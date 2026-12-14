@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/note_sort.dart';
+import '../../core/theme.dart';
 import '../../providers/providers.dart';
 import '../common/app_drawer.dart';
 import '../common/desktop_shell.dart';
+import '../common/keyboard_shortcuts.dart';
 
 /// Common chrome for the Notes / Archive / Trash screens: a modal navigation
 /// drawer (mobile only — the permanent desktop side panel lives in
@@ -19,6 +25,7 @@ class NotesScaffold extends ConsumerStatefulWidget {
     required this.body,
     this.extraActions = const [],
     this.floatingActionButton,
+    this.onNewNote,
   });
 
   final String route;
@@ -27,29 +34,60 @@ class NotesScaffold extends ConsumerStatefulWidget {
   final List<Widget> extraActions;
   final Widget? floatingActionButton;
 
+  /// Bound to Ctrl/⌘+N when set (Notes screen only).
+  final VoidCallback? onNewNote;
+
   @override
   ConsumerState<NotesScaffold> createState() => _NotesScaffoldState();
 }
 
 class _NotesScaffoldState extends ConsumerState<NotesScaffold> {
+  /// Delay between the last keystroke and filtering, so typing a word
+  /// doesn't re-filter every note per character.
+  static const _searchDebounce = Duration(milliseconds: 200);
+
   final _searchController = TextEditingController();
+  final _searchFocus = FocusNode(debugLabel: 'search');
+  final _shortcutFocus = FocusNode(debugLabel: 'notes-shortcuts');
+  Timer? _searchTimer;
   bool _searching = false;
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
     _searchController.dispose();
+    _searchFocus.dispose();
+    _shortcutFocus.dispose();
     super.dispose();
   }
 
-  void _toggleSearch() {
-    setState(() {
-      _searching = !_searching;
-      if (!_searching) {
-        _searchController.clear();
-        ref.read(searchQueryProvider.notifier).set('');
-      }
+  void _onSearchChanged(String value) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(_searchDebounce, () {
+      if (mounted) ref.read(searchQueryProvider.notifier).set(value);
     });
   }
+
+  void _openSearch() {
+    if (!_searching) setState(() => _searching = true);
+    // The field may not exist until the next frame (autofocus covers that
+    // case); if it's already up, just move focus back into it.
+    _searchFocus.requestFocus();
+  }
+
+  void _closeSearch() {
+    _searchTimer?.cancel();
+    setState(() {
+      _searching = false;
+      _searchController.clear();
+    });
+    ref.read(searchQueryProvider.notifier).set('');
+    // The field is going away; keep keyboard focus on this screen so the
+    // shortcuts keep working.
+    _shortcutFocus.requestFocus();
+  }
+
+  void _toggleSearch() => _searching ? _closeSearch() : _openSearch();
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +98,26 @@ class _NotesScaffoldState extends ConsumerState<NotesScaffold> {
         ref.watch(settingsControllerProvider.select((s) => s.viewStyle));
     final isWide = MediaQuery.sizeOf(context).width >= kWideBreakpoint;
 
+    const slash = CharacterActivator('/');
+    return KeyboardShortcutScope(
+      focusNode: _shortcutFocus,
+      autofocus: true,
+      bindings: {
+        if (widget.onNewNote != null)
+          primaryShortcut(LogicalKeyboardKey.keyN): widget.onNewNote!,
+        primaryShortcut(LogicalKeyboardKey.keyF): _openSearch,
+        slash: _openSearch,
+        primaryShortcut(LogicalKeyboardKey.comma): () => context.push('/settings'),
+        if (_searching)
+          const SingleActivator(LogicalKeyboardKey.escape): _closeSearch,
+      },
+      skipWhileTyping: {slash},
+      child: _scaffold(context, ctrl, sortMode, viewStyle, isWide),
+    );
+  }
+
+  Widget _scaffold(BuildContext context, SettingsController ctrl,
+      SortMode sortMode, ViewStyle viewStyle, bool isWide) {
     return Scaffold(
       // The permanent side panel (DesktopShell) hosts navigation on wide
       // layouts; only narrow layouts get the modal drawer.
@@ -70,10 +128,16 @@ class _NotesScaffoldState extends ConsumerState<NotesScaffold> {
         title: _searching
             ? TextField(
                 controller: _searchController,
+                focusNode: _searchFocus,
                 autofocus: true,
-                decoration: const InputDecoration(hintText: 'Search notes…'),
-                onChanged: (v) =>
-                    ref.read(searchQueryProvider.notifier).set(v),
+                decoration:
+                    AppTheme.inlineDecoration(hintText: 'Search notes…'),
+                onChanged: _onSearchChanged,
+                // Enter applies immediately instead of waiting the debounce.
+                onSubmitted: (v) {
+                  _searchTimer?.cancel();
+                  ref.read(searchQueryProvider.notifier).set(v);
+                },
               )
             : Text(
                 widget.title,

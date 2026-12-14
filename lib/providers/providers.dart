@@ -393,8 +393,12 @@ class SyncController extends Notifier<SyncStatus> {
   /// signed out (see [syncNow]).
   void requestSync() {
     _debounce?.cancel();
-    _debounce =
-        Timer(const Duration(seconds: 3), () => unawaited(syncNow(quick: true)));
+    // Created in the root zone: a Timer runs its callback in the zone it was
+    // created in, and drift binds an open transaction to its zone. A change
+    // made inside a transaction (e.g. empty trash) must not hand the closed
+    // transaction to the later sync.
+    _debounce = Zone.root.run(() => Timer(
+        const Duration(seconds: 3), () => unawaited(syncNow(quick: true))));
   }
 
   /// Sign in interactively, then enable sync and run the first sync.

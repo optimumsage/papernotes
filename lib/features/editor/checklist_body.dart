@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme.dart';
 import '../../data/models/checklist_item.dart';
 
 /// Editable checklist. Unchecked items render first (in order); checked items
@@ -48,13 +49,26 @@ class _ChecklistBodyState extends State<ChecklistBody> {
   }
 
   void _emit(List<ChecklistItem> items) {
-    // Drop controllers for removed items.
+    // Drop controllers and focus nodes for removed items.
     final ids = items.map((e) => e.id).toSet();
     _controllers.keys
         .where((k) => !ids.contains(k))
         .toList()
         .forEach((k) => _controllers.remove(k)?.dispose());
+    final staleFocus = [
+      for (final k in _focusNodes.keys.toList())
+        if (!ids.contains(k)) _focusNodes.remove(k)!,
+    ];
     widget.onChanged(items);
+    if (staleFocus.isNotEmpty) {
+      // The removed row's TextField is still mounted until the parent
+      // rebuilds; dispose its node only once it has left the tree.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final f in staleFocus) {
+          f.dispose();
+        }
+      });
+    }
   }
 
   void _setText(String id, String text) {
@@ -147,8 +161,7 @@ class _ChecklistBodyState extends State<ChecklistBody> {
                 decoration:
                     item.checked ? TextDecoration.lineThrough : null,
               ),
-              decoration: InputDecoration(
-                isDense: true,
+              decoration: AppTheme.inlineDecoration(
                 hintText: 'List item',
                 hintStyle:
                     TextStyle(color: widget.onBg.withValues(alpha: 0.4)),
@@ -156,6 +169,7 @@ class _ChecklistBodyState extends State<ChecklistBody> {
             ),
           ),
           IconButton(
+            tooltip: 'Remove item',
             icon: Icon(Icons.close,
                 size: 18, color: widget.onBg.withValues(alpha: 0.5)),
             onPressed: () => _remove(item.id),

@@ -25,13 +25,13 @@ class NotesEmpty extends StatelessWidget {
           const SizedBox(height: 12),
           Text(title,
               style: theme.textTheme.titleMedium
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           if (subtitle != null)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(subtitle!,
                   style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.outline)),
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ),
         ],
       ),

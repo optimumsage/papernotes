@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fleather/fleather.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_snackbar.dart';
@@ -9,10 +10,12 @@ import '../../core/constants.dart';
 import '../../core/date_format.dart';
 import '../../core/note_colors.dart';
 import '../../core/note_share.dart';
+import '../../core/theme.dart';
 import '../../data/models/attachment.dart';
 import '../../data/models/checklist_item.dart';
 import '../../data/models/note.dart';
 import '../../providers/providers.dart';
+import '../common/keyboard_shortcuts.dart';
 import '../reminders/reminder_sheet.dart';
 import 'attachment_picker.dart';
 import 'attachment_section.dart';
@@ -46,6 +49,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Line-height multiplier for the note body. Shared by the body text style
   /// and the ruled-line painter so the rules stay aligned with each text row.
   static const _bodyLineHeightFactor = 1.4;
+
+  /// Max width of the text column on wide windows; the note colour still
+  /// fills the whole window, the content just centres.
+  static const _maxContentWidth = 760.0;
+
+  /// Horizontal padding for the content at [width]: the normal 20 px gutter,
+  /// widened on wide windows so the text column centres at
+  /// [_maxContentWidth]. Applied as padding (not a ConstrainedBox) so the
+  /// margins still scroll the editor and the ruled lines track the text.
+  static double _hPad(double width) =>
+      width > _maxContentWidth + 40 ? (width - _maxContentWidth) / 2 : 20;
 
   late Note _note;
   bool _loaded = false;
@@ -168,6 +182,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (_note.isEmpty) return true;
     if (_note.isChecklist && !_note.hasTitle) return true;
     return false;
+  }
+
+  /// Set once the editor starts leaving, so a second back press / Esc while
+  /// the exit save is in flight can't run [_onExit] twice or pop the route
+  /// underneath this one.
+  bool _exiting = false;
+
+  Future<void> _exitAndPop() async {
+    if (_exiting) return;
+    _exiting = true;
+    final nav = Navigator.of(context);
+    await _onExit();
+    if (mounted) nav.pop();
   }
 
   Future<void> _onExit() async {
@@ -354,30 +381,38 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final ruled =
         ref.watch(settingsControllerProvider.select((s) => s.ruledLines));
 
+    final hPad = _hPad(MediaQuery.sizeOf(context).width);
+
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
+      onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        final nav = Navigator.of(context);
-        await _onExit();
-        nav.pop();
+        unawaited(_exitAndPop());
       },
       child: Hero(
         tag: 'note-${_note.id}',
         child: Material(
           color: bg,
-          child: Scaffold(
+          // Esc = the back button (same PopScope exit path, so edits are
+          // flushed / empty drafts discarded); Ctrl/⌘+S saves immediately.
+          // Autofocus the scope unless the body editor will take focus
+          // itself, so the shortcuts work before anything is clicked.
+          child: KeyboardShortcutScope(
+            autofocus: !(widget.isNew && !_note.isChecklist),
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  Navigator.of(context).maybePop(),
+              primaryShortcut(LogicalKeyboardKey.keyS): () =>
+                  unawaited(_flush()),
+            },
+            child: Scaffold(
             backgroundColor: bg,
             appBar: AppBar(
               backgroundColor: bg,
               foregroundColor: onBg,
               leading: BackButton(
                 color: onBg,
-                onPressed: () async {
-                  final nav = Navigator.of(context);
-                  await _onExit();
-                  nav.pop();
-                },
+                onPressed: _exitAndPop,
               ),
               actions: [
                 IconButton(
@@ -480,7 +515,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 // the body editor below can own its own scroll.
                 if (_showTitle)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 0),
                     child: _titleField(theme, onBg),
                   ),
                 Expanded(
@@ -488,7 +523,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       // Checklist rows are individual TextFields; a normal
                       // scroll view with the footer inline is fine here.
                       ? SingleChildScrollView(
-                          padding: EdgeInsets.fromLTRB(20, 8, 20,
+                          padding: EdgeInsets.fromLTRB(hPad, 8, hPad,
                               24 + MediaQuery.viewPaddingOf(context).bottom),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -517,16 +552,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       // The Fleather editor owns its scroll (scrollable: true)
                       // so Android selection drag-to-extend works natively, and
                       // the ruled lines fill + scroll with the viewport.
-                      : _noteBody(theme, onBg, ruled),
+                      : _noteBody(theme, onBg, ruled, hPad),
                 ),
                 // Notes: pin attachments + the created/edited line as a footer so
                 // they stay visible (the editor above scrolls independently).
-                if (!_note.isChecklist) _noteFooter(theme, onBg),
+                if (!_note.isChecklist) _noteFooter(theme, onBg, hPad),
                 // Formatting toolbar — notes only, shown while the body is focused.
                 if (!_note.isChecklist && _bodyFocus.hasFocus)
-                  _formattingBar(onBg, bg),
+                  _formattingBar(onBg, bg, hPad),
               ],
             ),
+          ),
           ),
         ),
       ),
@@ -553,7 +589,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         spellCheckConfiguration: _spellCheck,
         style: theme.textTheme.headlineSmall
             ?.copyWith(color: onBg, fontWeight: FontWeight.w700),
-        decoration: InputDecoration(
+        decoration: AppTheme.inlineDecoration(
           hintText: _note.isChecklist ? 'Title (required)' : 'Title',
           hintStyle: theme.textTheme.headlineSmall?.copyWith(
             color: required
@@ -569,12 +605,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Pinned footer for a note: attachments + the created/edited line. Kept out
   /// of the editor's scroll so it never scrolls off / gets clipped (the bug
   /// where the metadata was cut off at the bottom in view mode).
-  Widget _noteFooter(ThemeData theme, Color onBg) {
+  Widget _noteFooter(ThemeData theme, Color onBg, double hPad) {
     // Clear the Android system nav bar when the keyboard/toolbar isn't up.
     final bottomInset =
         _bodyFocus.hasFocus ? 0.0 : MediaQuery.viewPaddingOf(context).bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 8 + bottomInset),
+      padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 8 + bottomInset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -595,10 +631,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
-  Widget _noteBody(ThemeData theme, Color onBg, bool ruled) {
+  Widget _noteBody(ThemeData theme, Color onBg, bool ruled, double hPad) {
     final baseStyle = theme.textTheme.bodyLarge!
         .copyWith(color: onBg, height: _bodyLineHeightFactor);
-    const padding = EdgeInsets.fromLTRB(20, 8, 20, 24);
+    final padding = EdgeInsets.fromLTRB(hPad, 8, hPad, 24);
 
     // DefaultTextStyle drives FleatherEditor's base paragraph style (it derives
     // its theme from the ambient text style), so this sets the body font/colour.
@@ -727,7 +763,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// stops the buttons from grabbing keyboard focus. The [ListenableBuilder]
   /// rebuilds the button states so active formatting is highlighted as the
   /// selection moves.
-  Widget _formattingBar(Color onBg, Color bg) {
+  Widget _formattingBar(Color onBg, Color bg, double hPad) {
     return TextFieldTapRegion(
       child: ExcludeFocus(
         child: Material(
@@ -740,6 +776,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ),
             child: SafeArea(
               top: false,
+              // Line the buttons up with the (centred) text column.
+              minimum: EdgeInsets.only(left: hPad - 20),
               child: ListenableBuilder(
                 listenable: _body!,
                 builder: (context, _) => Row(

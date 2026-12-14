@@ -1,0 +1,194 @@
+name: Build
+
+# CI for every branch push and pull request: analyze + test, then build every
+# platform and keep the outputs as workflow artifacts (14 days). Releases are
+# published only by release.yml (on v* tags), never from here.
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Analyze & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build-android:
+    name: Android (APK)
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
+      - run: flutter pub get
+      # Signed with the release key when the secrets are available (not on
+      # fork PRs). Without android/key.properties, build.gradle.kts falls
+      # back to debug signing, so the build still succeeds.
+      - name: Configure release signing (if secrets available)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::notice::Signing secrets unavailable; APKs will be debug-signed."
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > android/app/papernotes-release.jks
+          cat > android/key.properties <<EOF
+          storeFile=papernotes-release.jks
+          storePassword=$STORE_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          EOF
+      - id: ver
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build universal APK
+        run: |
+          flutter build apk --release
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "dist/papernotes-${{ steps.ver.outputs.sha }}-android.apk"
+      # One APK per ABI via --target-platform (NOT --split-per-abi, which
+      # rewrites versionCode to abi*1000+N and would make a later universal
+      # APK an uninstallable "downgrade"). -P pnAbi drops other ABIs' plugin
+      # .so files (see android/app/build.gradle.kts).
+      - name: Build per-ABI APKs
+        run: |
+          for pair in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do
+            platform="${pair%%:*}"; abi="${pair##*:}"
+            flutter build apk --release --target-platform "$platform" -P "pnAbi=$abi"
+            cp build/app/outputs/flutter-apk/app-release.apk \
+              "dist/papernotes-${{ steps.ver.outputs.sha }}-android_${abi}.apk"
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ steps.ver.outputs.sha }}
+          path: dist/papernotes-*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  build-macos:
+    name: macOS
+    needs: checks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
+      - run: flutter config --enable-macos-desktop
+      - run: flutter pub get
+      - id: ver
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build macOS
+        run: flutter build macos --release
+      - name: Package .app
+        run: |
+          cd build/macos/Build/Products/Release
+          ditto -c -k --sequesterRsrc --keepParent papernotes.app \
+            "$GITHUB_WORKSPACE/papernotes-${{ steps.ver.outputs.sha }}-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ steps.ver.outputs.sha }}
+          path: papernotes-*-macos.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows:
+    name: Windows
+    needs: checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
+      - run: flutter config --enable-windows-desktop
+      - run: flutter pub get
+      - id: ver
+        shell: bash
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build Windows
+        run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/windows/x64/runner/Release/* `
+            -DestinationPath "papernotes-${{ steps.ver.outputs.sha }}-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ steps.ver.outputs.sha }}
+          path: papernotes-*-windows.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  build-linux:
+    name: Linux
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libnotify-dev libayatana-appindicator3-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+          pub-cache-key: "flutter-pub-:os:-:channel:-:version:-:arch:-${{ hashFiles('**/pubspec.lock') }}"
+      - run: flutter config --enable-linux-desktop
+      # linux/ isn't committed (can't be scaffolded on the macOS dev machine).
+      - run: flutter create --platforms=linux .
+      - run: flutter pub get
+      - id: ver
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build Linux
+        run: flutter build linux --release
+      - name: Package
+        run: |
+          tar -czf "papernotes-${{ steps.ver.outputs.sha }}-linux.tar.gz" \
+            -C build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ steps.ver.outputs.sha }}
+          path: papernotes-*-linux.tar.gz
+          if-no-files-found: error
+          retention-days: 14
