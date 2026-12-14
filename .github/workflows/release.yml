@@ -136,7 +136,10 @@ jobs:
 
   build-linux:
     name: Linux
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is 26.04, whose libayatana-appindicator marks
+    # app_indicator_new deprecated → tray_manager fails with -Werror. Building
+    # on the older LTS glibc also keeps the bundle runnable on 24.04 and newer.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux build deps
