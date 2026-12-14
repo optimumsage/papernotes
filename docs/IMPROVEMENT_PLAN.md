@@ -49,7 +49,7 @@ impact ÷ risk. **✅ = done in v0.13**, **⏭ = deferred** (with the reason).
 | # | Problem | Fix | Status |
 |---|---|---|---|
 | B1 | One fat ~74 MB APK with all 3 ABIs. | Per-ABI APKs (arm64 29.6 MB) built with `--target-platform` + `-P pnAbi=<abi>` (packaging excludes drop other ABIs' plugin `.so`) **plus** the universal APK, uploaded first for already-installed updaters; the in-app updater picks the asset matching `Abi.current()`. **Not** `--split-per-abi`: it rewrites versionCode to `abi*1000+N`, which would make a later universal APK an uninstallable downgrade (verified with `aapt`). | ✅ |
-| B2 | CI only builds on release tags → breakage found at release time. | New `build.yml`: analyze + test + build Android/macOS/Windows/Linux on branch push, PR and manual dispatch (artifacts uploaded, no release). | ✅ |
+| B2 | CI only builds on release tags → breakage found at release time. | New `build.yml`: analyze + test + build all 4 platforms, **manual dispatch only** (no push/PR triggers, to save Actions minutes — testing is local). | ✅ |
 | B3 | No Gradle / pub caching in CI. | `cache: gradle` in setup-java; pub cache via flutter-action. | ✅ |
 | B4 | Unused `cupertino_icons` dependency. | Remove. | ✅ |
 | B5 | `--obfuscate --split-debug-info`. | ⏭ small gain; risk if any code relies on type names — evaluate separately. |
@@ -69,4 +69,4 @@ impact ÷ risk. **✅ = done in v0.13**, **⏭ = deferred** (with the reason).
 1. Implement ✅ items (perf data-layer by Opus; UI by Opus; CI/updater by Opus; mechanical edits by Sonnet).
 2. `flutter analyze` clean, `flutter test` green (+ new tests for the row cache, updater ABI pick, textScaler).
 3. Local builds: macOS release + Android release (split + universal).
-4. CI `build.yml` on a feature branch: Android, macOS, Windows, Ubuntu all green.
+4. Windows + Ubuntu can't be built on the Mac; they build via `release.yml` on the version tag (or `build.yml` run manually).

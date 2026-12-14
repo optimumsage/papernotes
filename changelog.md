@@ -39,8 +39,9 @@ Performance, UI polish and build optimization round. Full plan and rationale:
 - Android releases now also ship per-architecture APKs (arm64 ≈ 30 MB vs.
   ≈ 74 MB universal). The in-app updater downloads the one matching the device;
   all APKs share one versionCode so switching between them is always allowed.
-- New CI workflow builds and tests Android, macOS, Windows and Linux on every
-  branch push / PR; Gradle and pub caches; release checksums (`SHA256SUMS.txt`).
+- Optional manual CI workflow (`build.yml`, run on demand only) to build all
+  four platforms without cutting a release; Gradle and pub caches; release
+  checksums (`SHA256SUMS.txt`).
 - Removed unused dependencies (`google_fonts`, `cupertino_icons`).
 
 ### Fixed

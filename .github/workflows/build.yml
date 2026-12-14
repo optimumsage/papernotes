@@ -1,13 +1,11 @@
 name: Build
 
-# CI for every branch push and pull request: analyze + test, then build every
-# platform and keep the outputs as workflow artifacts (14 days). Releases are
+# MANUAL ONLY (Actions tab → Build → Run workflow). Never runs on push/PR, to
+# save Actions minutes: testing is done locally (`flutter analyze`,
+# `flutter test`, local macOS + Android builds). Use this only when a
+# Windows/Linux build is needed without cutting a release. Releases are
 # published only by release.yml (on v* tags), never from here.
 on:
-  push:
-    branches: ['**']
-    tags-ignore: ['**']
-  pull_request:
   workflow_dispatch:
 
 concurrency:
